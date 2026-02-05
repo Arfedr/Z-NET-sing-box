@@ -16,11 +16,11 @@ import io.nekohasekai.sfa.ktx.int
 import io.nekohasekai.sfa.ktx.long
 import io.nekohasekai.sfa.ktx.string
 import io.nekohasekai.sfa.ktx.stringSet
+import io.nekohasekai.sfa.utils.ProfileConfigCache
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import java.io.File
 
 object Settings {
     @OptIn(DelicateCoroutinesApi::class)
@@ -134,7 +134,8 @@ object Settings {
         val selectedProfileId = selectedProfile
         if (selectedProfileId == -1L) return false
         val profile = ProfileManager.get(selectedProfile) ?: return false
-        val content = JSONObject(File(profile.typed.path).readText())
+        val contentString = ProfileConfigCache.readConfig(Application.application, profile) ?: return false
+        val content = JSONObject(contentString)
         val inbounds = content.getJSONArray("inbounds")
         for (index in 0 until inbounds.length()) {
             val inbound = inbounds.getJSONObject(index)

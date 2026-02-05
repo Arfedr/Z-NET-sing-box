@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import libbox.Libbox
 import libbox.ProfileContent
 import io.nekohasekai.sfa.R
+import io.nekohasekai.sfa.bg.UpdateProfileWork
 import io.nekohasekai.sfa.database.Profile
 import io.nekohasekai.sfa.database.ProfileManager
 import io.nekohasekai.sfa.database.TypedProfile
@@ -227,6 +228,8 @@ class ProfileImportHandler(private val context: Context) {
         when (content.type) {
             Libbox.ProfileTypeLocal -> {
                 typedProfile.type = TypedProfile.Type.Local
+                typedProfile.sourceType = TypedProfile.SourceType.INLINE_JSON
+                typedProfile.configCache = content.config
             }
             Libbox.ProfileTypeiCloud -> {
                 return ImportResult.Error(context.getString(R.string.icloud_profile_unsupported))
@@ -234,6 +237,9 @@ class ProfileImportHandler(private val context: Context) {
             Libbox.ProfileTypeRemote -> {
                 typedProfile.type = TypedProfile.Type.Remote
                 typedProfile.remoteURL = content.remotePath
+                typedProfile.sourceType = TypedProfile.SourceType.REMOTE_URL
+                typedProfile.sourceUrl = content.remotePath
+                typedProfile.configCache = content.config
                 typedProfile.autoUpdate = content.autoUpdate
                 typedProfile.autoUpdateInterval = content.autoUpdateInterval
                 typedProfile.lastUpdated = Date(content.lastUpdated)
@@ -248,6 +254,9 @@ class ProfileImportHandler(private val context: Context) {
 
         // Create profile in database and select it
         ProfileManager.create(profile, andSelect = true)
+        if (typedProfile.sourceType == TypedProfile.SourceType.REMOTE_URL) {
+            UpdateProfileWork.reconfigureUpdater()
+        }
 
         return ImportResult.Success(profile)
     }
@@ -257,9 +266,11 @@ class ProfileImportHandler(private val context: Context) {
             TypedProfile().apply {
                 type = TypedProfile.Type.Remote
                 remoteURL = url
+                sourceType = TypedProfile.SourceType.REMOTE_URL
+                sourceUrl = url
                 autoUpdate = true
                 autoUpdateInterval = 60
-                lastUpdated = Date()
+                lastUpdated = Date(0)
             }
 
         val profile =
@@ -275,6 +286,7 @@ class ProfileImportHandler(private val context: Context) {
 
         // Create profile in database and select it
         ProfileManager.create(profile, andSelect = true)
+        UpdateProfileWork.reconfigureUpdater()
 
         return ImportResult.Success(profile)
     }
@@ -356,10 +368,12 @@ class ProfileImportHandler(private val context: Context) {
             }
 
             // Create a local profile with the JSON configuration
-            val typedProfile =
-                TypedProfile().apply {
-                    type = TypedProfile.Type.Local
-                }
+        val typedProfile =
+            TypedProfile().apply {
+                type = TypedProfile.Type.Local
+                sourceType = TypedProfile.SourceType.INLINE_JSON
+                configCache = jsonContent
+            }
 
             val profile =
                 Profile(

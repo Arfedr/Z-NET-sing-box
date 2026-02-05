@@ -23,6 +23,7 @@ fun DashboardCardRenderer(
     showProfilePickerSheet: Boolean = false,
     updatingProfileId: Long? = null,
     updatedProfileId: Long? = null,
+    isAddingProfile: Boolean = false,
     onProfileSelected: (Long) -> Unit = {},
     onProfileEdit: (Profile) -> Unit = {},
     onProfileDelete: (Profile) -> Unit = {},
@@ -35,6 +36,7 @@ fun DashboardCardRenderer(
     onShowProfilePickerSheet: () -> Unit = {},
     onHideProfilePickerSheet: () -> Unit = {},
     onOpenNewProfile: (NewProfileArgs) -> Unit = {},
+    onAddProfileFromUrl: (String) -> Unit = {},
     commandClient: CommandClient? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -112,6 +114,7 @@ fun DashboardCardRenderer(
                 showProfilePickerSheet = showProfilePickerSheet,
                 updatingProfileId = updatingProfileId,
                 updatedProfileId = updatedProfileId,
+                isAddingProfile = isAddingProfile,
                 onProfileSelected = onProfileSelected,
                 onProfileEdit = onProfileEdit,
                 onProfileDelete = onProfileDelete,
@@ -124,6 +127,7 @@ fun DashboardCardRenderer(
                 onShowProfilePickerSheet = onShowProfilePickerSheet,
                 onHideProfilePickerSheet = onHideProfilePickerSheet,
                 onOpenNewProfile = onOpenNewProfile,
+                onAddProfileFromUrl = onAddProfileFromUrl,
             )
         }
     }

@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import libbox.Libbox
 import libbox.ProfileContent
+import io.nekohasekai.sfa.Application
 import io.nekohasekai.sfa.R
 import io.nekohasekai.sfa.compose.component.qr.QRCodeDialog
 import io.nekohasekai.sfa.compose.util.ProfileIcons
@@ -67,6 +68,7 @@ import io.nekohasekai.sfa.compose.util.RelativeTimeFormatter
 import io.nekohasekai.sfa.database.Profile
 import io.nekohasekai.sfa.database.TypedProfile
 import io.nekohasekai.sfa.ktx.shareProfile
+import io.nekohasekai.sfa.utils.ProfileConfigCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -195,7 +197,8 @@ private suspend fun createProfileContent(profile: Profile): ByteArray {
             content.type = Libbox.ProfileTypeRemote
         }
     }
-    content.config = java.io.File(profile.typed.path).readText()
+    val config = ProfileConfigCache.readConfig(Application.application, profile) ?: ""
+    content.config = config
     content.remotePath = profile.typed.remoteURL
     content.autoUpdate = profile.typed.autoUpdate
     content.autoUpdateInterval = profile.typed.autoUpdateInterval

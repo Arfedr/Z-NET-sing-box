@@ -12,9 +12,11 @@ import io.nekohasekai.sfa.database.Profile
 import io.nekohasekai.sfa.database.ProfileManager
 import io.nekohasekai.sfa.database.Settings
 import io.nekohasekai.sfa.database.TypedProfile
+import io.nekohasekai.sfa.R
 import io.nekohasekai.sfa.utils.AppLifecycleObserver
 import io.nekohasekai.sfa.utils.CommandClient
-import io.nekohasekai.sfa.utils.HTTPClient
+import io.nekohasekai.sfa.utils.ProfileConfigCache
+import io.nekohasekai.sfa.utils.RemoteProfileUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +26,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
-import java.io.File
 import java.util.Collections
 import java.util.Date
 
@@ -59,6 +60,7 @@ data class DashboardUiState(
     val showProfilePickerSheet: Boolean = false,
     val updatingProfileId: Long? = null,
     val updatedProfileId: Long? = null,
+    val isAddingProfile: Boolean = false,
     // Status
     val memory: String = "",
     val goroutines: String = "",
@@ -339,7 +341,11 @@ class DashboardViewModel :
     }
 
     fun updateProfile(profile: Profile) {
-        if (profile.typed.type != TypedProfile.Type.Remote) return
+        if (profile.typed.type != TypedProfile.Type.Remote &&
+            profile.typed.sourceType != TypedProfile.SourceType.REMOTE_URL
+        ) {
+            return
+        }
 
         viewModelScope.launch(Dispatchers.IO) {
             // Set updating state
@@ -348,49 +354,148 @@ class DashboardViewModel :
             }
 
             try {
-                // Fetch remote config
-                val content = HTTPClient().use { it.getString(profile.typed.remoteURL) }
-                Libbox.checkConfig(content)
+                val result = RemoteProfileUpdater.update(io.nekohasekai.sfa.Application.application, profile)
 
-                // Check if content changed
-                val file = File(profile.typed.path)
-                var contentChanged = false
-                if (!file.exists() || file.readText() != content) {
-                    file.writeText(content)
-                    contentChanged = true
-                }
-
-                // Update last updated time
-                profile.typed.lastUpdated = Date()
-                ProfileManager.update(profile)
-
-                // Reload profiles
-                loadProfiles()
-
-                // Show success state
-                withContext(Dispatchers.Main) {
-                    updateState { copy(updatingProfileId = null, updatedProfileId = profile.id) }
-                }
-
-                // Clear success state after delay
-                withContext(Dispatchers.Main) {
-                    delay(1500)
-                    updateState { copy(updatedProfileId = null) }
-                }
-
-                // Restart service if this is the selected profile and content changed
-                if (contentChanged && profile.id == Settings.selectedProfile) {
-                    withContext(Dispatchers.Main) {
-                        sendGlobalEvent(UiEvent.RequestReconnectService)
+                when (result) {
+                    is RemoteProfileUpdater.UpdateResult.Updated -> {
+                        loadProfiles()
+                        withContext(Dispatchers.Main) {
+                            updateState { copy(updatingProfileId = null, updatedProfileId = profile.id) }
+                        }
+                        withContext(Dispatchers.Main) {
+                            delay(1500)
+                            updateState { copy(updatedProfileId = null) }
+                        }
+                        sendGlobalEvent(
+                            UiEvent.InfoMessage(
+                                io.nekohasekai.sfa.Application.application.getString(
+                                    R.string.profile_update_success,
+                                ),
+                            ),
+                        )
+                        if (profile.id == Settings.selectedProfile) {
+                            sendGlobalEvent(UiEvent.RequestReconnectService)
+                        }
+                    }
+                    is RemoteProfileUpdater.UpdateResult.NotModified -> {
+                        loadProfiles()
+                        withContext(Dispatchers.Main) {
+                            updateState { copy(updatingProfileId = null) }
+                        }
+                        sendGlobalEvent(
+                            UiEvent.InfoMessage(
+                                io.nekohasekai.sfa.Application.application.getString(
+                                    R.string.profile_update_no_changes,
+                                ),
+                            ),
+                        )
+                    }
+                    is RemoteProfileUpdater.UpdateResult.Error -> {
+                        sendGlobalEvent(UiEvent.ErrorMessage(result.message))
+                        withContext(Dispatchers.Main) {
+                            updateState { copy(updatingProfileId = null) }
+                        }
                     }
                 }
-            } catch (e: Exception) {
-                sendErrorMessage("Failed to update profile: ${e.message}")
+            } catch (_: Exception) {
+                sendGlobalEvent(
+                    UiEvent.ErrorMessage(
+                        io.nekohasekai.sfa.Application.application.getString(
+                            R.string.error_profile_fetch_failed,
+                        ),
+                    ),
+                )
                 // Clear updating state on error
                 withContext(Dispatchers.Main) {
                     updateState { copy(updatingProfileId = null) }
                 }
             }
+        }
+    }
+
+    fun addProfileFromUrl(url: String) {
+        if (currentState.isAddingProfile) return
+        viewModelScope.launch(Dispatchers.IO) {
+            updateState { copy(isAddingProfile = true) }
+            try {
+                if (!isHttpUrl(url)) {
+                    sendGlobalEvent(
+                        UiEvent.ErrorMessage(
+                            io.nekohasekai.sfa.Application.application.getString(
+                                R.string.error_invalid_url,
+                            ),
+                        ),
+                    )
+                    return@launch
+                }
+                val name = extractProfileNameFromUrl(url)
+                val typedProfile =
+                    TypedProfile().apply {
+                        type = TypedProfile.Type.Remote
+                        sourceType = TypedProfile.SourceType.REMOTE_URL
+                        sourceUrl = url
+                        remoteURL = url
+                        autoUpdate = true
+                        autoUpdateInterval = 60
+                        lastUpdated = Date(0)
+                    }
+                val profile =
+                    Profile(name = name, typed = typedProfile).apply {
+                        userOrder = ProfileManager.nextOrder()
+                    }
+
+                ProfileManager.create(profile, andSelect = true)
+                val pathChanged =
+                    ProfileConfigCache.ensureConfigPath(io.nekohasekai.sfa.Application.application, profile)
+                if (pathChanged) {
+                    ProfileManager.update(profile)
+                }
+
+                when (val result = RemoteProfileUpdater.update(io.nekohasekai.sfa.Application.application, profile)) {
+                    is RemoteProfileUpdater.UpdateResult.Updated,
+                    is RemoteProfileUpdater.UpdateResult.NotModified,
+                    -> {
+                        sendGlobalEvent(
+                            UiEvent.InfoMessage(
+                                io.nekohasekai.sfa.Application.application.getString(
+                                    R.string.profile_added_success,
+                                ),
+                            ),
+                        )
+                    }
+                    is RemoteProfileUpdater.UpdateResult.Error -> {
+                        sendGlobalEvent(UiEvent.ErrorMessage(result.message))
+                    }
+                }
+                io.nekohasekai.sfa.bg.UpdateProfileWork.reconfigureUpdater()
+            } catch (_: Exception) {
+                sendGlobalEvent(
+                    UiEvent.ErrorMessage(
+                        io.nekohasekai.sfa.Application.application.getString(
+                            R.string.error_profile_fetch_failed,
+                        ),
+                    ),
+                )
+            } finally {
+                updateState { copy(isAddingProfile = false) }
+            }
+        }
+    }
+
+    private fun extractProfileNameFromUrl(url: String): String {
+        return url.substringAfterLast("/")
+            .substringBeforeLast(".")
+            .takeIf { it.isNotEmpty() }
+            ?: "Remote Profile"
+    }
+
+    private fun isHttpUrl(value: String): Boolean {
+        return try {
+            val uri = android.net.Uri.parse(value)
+            val scheme = uri.scheme?.lowercase()
+            scheme == "http" || scheme == "https"
+        } catch (_: Exception) {
+            false
         }
     }
 

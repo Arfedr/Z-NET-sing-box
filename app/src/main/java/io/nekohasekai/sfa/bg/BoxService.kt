@@ -35,6 +35,7 @@ import io.nekohasekai.sfa.constant.Status
 import io.nekohasekai.sfa.database.ProfileManager
 import io.nekohasekai.sfa.database.Settings
 import io.nekohasekai.sfa.ktx.hasPermission
+import io.nekohasekai.sfa.utils.ProfileConfigCache
 import io.nekohasekai.sfa.vendor.Vendor
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +43,6 @@ import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import java.io.File
 
 class BoxService(private val service: Service, private val platformInterface: PlatformInterface) : CommandServerHandler {
     companion object {
@@ -119,7 +119,11 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 return
             }
 
-            val content = File(profile.typed.path).readText()
+            val pathChanged = ProfileConfigCache.ensureConfigPath(service, profile)
+            if (pathChanged) {
+                ProfileManager.update(profile)
+            }
+            val content = ProfileConfigCache.readConfig(service, profile) ?: ""
             if (content.isBlank()) {
                 stopAndAlert(Alert.EmptyConfiguration)
                 return
@@ -210,7 +214,11 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             return
         }
 
-        val content = File(profile.typed.path).readText()
+        val pathChanged = ProfileConfigCache.ensureConfigPath(service, profile)
+        if (pathChanged) {
+            ProfileManager.update(profile)
+        }
+        val content = ProfileConfigCache.readConfig(service, profile) ?: ""
         if (content.isBlank()) {
             stopAndAlert(Alert.EmptyConfiguration)
             return

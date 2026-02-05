@@ -1,6 +1,7 @@
 package io.nekohasekai.sfa.compose.screen.dashboard
 
 import android.net.Uri
+import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,10 +46,12 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import libbox.Libbox
 import libbox.ProfileContent
+import io.nekohasekai.sfa.Application
 import io.nekohasekai.sfa.R
 import io.nekohasekai.sfa.compose.component.qr.QRCodeDialog
 import io.nekohasekai.sfa.compose.component.qr.QRSDialog
@@ -75,10 +79,10 @@ import io.nekohasekai.sfa.database.TypedProfile
 import io.nekohasekai.sfa.ktx.errorDialogBuilder
 import io.nekohasekai.sfa.ktx.shareProfile
 import io.nekohasekai.sfa.ktx.shareProfileAsJson
+import io.nekohasekai.sfa.utils.ProfileConfigCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,6 +94,7 @@ fun ProfilesCard(
     showProfilePickerSheet: Boolean,
     updatingProfileId: Long? = null,
     updatedProfileId: Long? = null,
+    isAddingProfile: Boolean = false,
     onProfileSelected: (Long) -> Unit,
     onProfileEdit: (Profile) -> Unit,
     onProfileDelete: (Profile) -> Unit,
@@ -102,6 +107,7 @@ fun ProfilesCard(
     onShowProfilePickerSheet: () -> Unit,
     onHideProfilePickerSheet: () -> Unit,
     onOpenNewProfile: (NewProfileArgs) -> Unit,
+    onAddProfileFromUrl: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -115,12 +121,29 @@ fun ProfilesCard(
     var qrsProfile by remember { mutableStateOf<Profile?>(null) }
     var qrsProfileData by remember { mutableStateOf<ByteArray?>(null) }
 
+    var showAddUrlDialog by remember { mutableStateOf(false) }
+    var urlInput by remember { mutableStateOf("") }
+    var urlError by remember { mutableStateOf<String?>(null) }
+    var isSubmittingUrl by remember { mutableStateOf(false) }
+
     var showImportConfirmDialog by remember { mutableStateOf(false) }
     var pendingImportName by remember { mutableStateOf<String?>(null) }
     var pendingQrsData by remember { mutableStateOf<ByteArray?>(null) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
 
     var showQRScanSheet by remember { mutableStateOf(false) }
+
+    val clipboardUrl = remember(showAddProfileSheet) {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        val clip = clipboard?.primaryClip
+        val text =
+            if (clip != null && clip.itemCount > 0) {
+                clip.getItemAt(0).coerceToText(context)?.toString()?.trim()
+            } else {
+                null
+            }
+        if (text != null && isHttpUrl(text)) text else null
+    }
 
     val importFromFileLauncher =
         rememberLauncherForActivityResult(
@@ -187,7 +210,7 @@ fun ProfilesCard(
             if (selectedProfile != null) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        val jsonContent = File(selectedProfile.typed.path).readText()
+                        val jsonContent = ProfileConfigCache.readConfig(context, selectedProfile) ?: ""
                         context.contentResolver.openOutputStream(uri)?.use { outputStream ->
                             outputStream.write(jsonContent.toByteArray())
                         }
@@ -386,6 +409,52 @@ fun ProfilesCard(
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
                 )
 
+                if (clipboardUrl != null) {
+                    ListItem(
+                        modifier = Modifier.clickable {
+                            onHideAddProfileSheet()
+                            urlInput = clipboardUrl
+                            urlError = null
+                            showAddUrlDialog = true
+                        },
+                        leadingContent = {
+                            Icon(
+                                imageVector = Icons.Default.Cloud,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        headlineContent = {
+                            Text(stringResource(R.string.profile_add_paste_url_clipboard))
+                        },
+                        supportingContent = {
+                            Text(stringResource(R.string.profile_add_paste_url_clipboard_description))
+                        },
+                    )
+                }
+
+                ListItem(
+                    modifier = Modifier.clickable {
+                        onHideAddProfileSheet()
+                        urlInput = ""
+                        urlError = null
+                        showAddUrlDialog = true
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Default.Cloud,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    headlineContent = {
+                        Text(stringResource(R.string.profile_add_paste_url))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.profile_add_paste_url_description))
+                    },
+                )
+
                 ListItem(
                     modifier = Modifier.clickable {
                         onHideAddProfileSheet()
@@ -446,6 +515,87 @@ fun ProfilesCard(
                     },
                 )
             }
+        }
+    }
+
+    if (showAddUrlDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!isAddingProfile) {
+                    showAddUrlDialog = false
+                    urlError = null
+                    isSubmittingUrl = false
+                }
+            },
+            title = { Text(stringResource(R.string.profile_add_url_title)) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = urlInput,
+                        onValueChange = {
+                            urlInput = it
+                            urlError = null
+                        },
+                        enabled = !isAddingProfile,
+                        isError = urlError != null,
+                        label = { Text(stringResource(R.string.profile_url)) },
+                        placeholder = { Text(stringResource(R.string.profile_add_url_hint)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                    if (urlError != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = urlError!!,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = urlInput.trim()
+                        if (!isHttpUrl(trimmed)) {
+                            urlError = context.getString(R.string.error_invalid_url)
+                            return@TextButton
+                        }
+                        isSubmittingUrl = true
+                        onAddProfileFromUrl(trimmed)
+                    },
+                    enabled = !isAddingProfile,
+                ) {
+                    if (isAddingProfile) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Text(stringResource(R.string.profile_add_action))
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showAddUrlDialog = false
+                        urlError = null
+                        isSubmittingUrl = false
+                    },
+                    enabled = !isAddingProfile,
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    LaunchedEffect(isAddingProfile) {
+        if (isSubmittingUrl && !isAddingProfile) {
+            showAddUrlDialog = false
+            urlError = null
+            isSubmittingUrl = false
         }
     }
 
@@ -625,7 +775,8 @@ private suspend fun createProfileContent(profile: Profile): ByteArray {
             content.type = Libbox.ProfileTypeRemote
         }
     }
-    content.config = java.io.File(profile.typed.path).readText()
+    val config = ProfileConfigCache.readConfig(Application.application, profile) ?: ""
+    content.config = config
     content.remotePath = profile.typed.remoteURL
     content.autoUpdate = profile.typed.autoUpdate
     content.autoUpdateInterval = profile.typed.autoUpdateInterval
@@ -893,4 +1044,10 @@ private fun ShareButton(
             )
         }
     }
+}
+
+private fun isHttpUrl(value: String): Boolean {
+    val uri = Uri.parse(value)
+    val scheme = uri.scheme?.lowercase()
+    return scheme == "http" || scheme == "https"
 }

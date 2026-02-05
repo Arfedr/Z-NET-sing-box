@@ -181,6 +181,7 @@ fun DashboardScreen(
                                 showProfilePickerSheet = uiState.showProfilePickerSheet,
                                 updatingProfileId = uiState.updatingProfileId,
                                 updatedProfileId = uiState.updatedProfileId,
+                                isAddingProfile = uiState.isAddingProfile,
                                 onProfileSelected = viewModel::selectProfile,
                                 onProfileEdit = viewModel::editProfile,
                                 onProfileDelete = viewModel::deleteProfile,
@@ -193,6 +194,7 @@ fun DashboardScreen(
                                 onShowProfilePickerSheet = viewModel::showProfilePickerSheet,
                                 onHideProfilePickerSheet = viewModel::hideProfilePickerSheet,
                                 onOpenNewProfile = onOpenNewProfile,
+                                onAddProfileFromUrl = viewModel::addProfileFromUrl,
                                 commandClient = viewModel.commandClient,
                                 modifier =
                                 Modifier
@@ -221,6 +223,7 @@ fun DashboardScreen(
                             showProfilePickerSheet = uiState.showProfilePickerSheet,
                             updatingProfileId = uiState.updatingProfileId,
                             updatedProfileId = uiState.updatedProfileId,
+                            isAddingProfile = uiState.isAddingProfile,
                             onProfileSelected = viewModel::selectProfile,
                             onProfileEdit = viewModel::editProfile,
                             onProfileDelete = viewModel::deleteProfile,
@@ -233,6 +236,7 @@ fun DashboardScreen(
                             onShowProfilePickerSheet = viewModel::showProfilePickerSheet,
                             onHideProfilePickerSheet = viewModel::hideProfilePickerSheet,
                             onOpenNewProfile = onOpenNewProfile,
+                            onAddProfileFromUrl = viewModel::addProfileFromUrl,
                             commandClient = viewModel.commandClient,
                         )
                     }

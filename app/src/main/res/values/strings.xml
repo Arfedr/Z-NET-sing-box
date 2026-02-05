@@ -153,6 +153,16 @@
     <string name="profile_add_import_file">Import from file</string>
     <string name="profile_add_scan_qr_code">Scan QR code</string>
     <string name="profile_add_create_manually">Create Manually</string>
+    <string name="profile_add_paste_url">Вставить ссылку</string>
+    <string name="profile_add_paste_url_description">Добавить профиль по ссылке</string>
+    <string name="profile_add_paste_url_clipboard">Вставить ссылку из буфера</string>
+    <string name="profile_add_paste_url_clipboard_description">Будет использована ссылка из буфера обмена</string>
+    <string name="profile_add_url_title">Добавление по ссылке</string>
+    <string name="profile_add_url_hint">https://example.com/profile.json</string>
+    <string name="profile_add_action">Добавить</string>
+    <string name="profile_update_success">Профиль обновлён</string>
+    <string name="profile_update_no_changes">Без изменений</string>
+    <string name="profile_added_success">Профиль добавлен</string>
     <string name="profile_override">Profile Override</string>
     <string name="basic_information">Basic Information</string>
     <string name="remote_configuration">Remote Configuration</string>
@@ -329,6 +339,7 @@
     <string name="error_empty_file">Empty file</string>
     <string name="error_decode_profile">Failed to decode profile: %s</string>
     <string name="error_invalid_configuration">Invalid sing-box configuration: %s</string>
+    <string name="error_invalid_configuration_ru">Некорректная конфигурация sing-box: %s</string>
     <string name="error_start_command_server">Start command server</string>
     <string name="error_create_service">Create service</string>
     <string name="error_start_service">Start service</string>
@@ -336,6 +347,11 @@
     <string name="error_deprecated_documentation">Documentation</string>
     <string name="file_manager_missing">Your device lacks an Android standard file selector, please install one, such as Material Files.</string>
     <string name="no_file_manager">No file manager found</string>
+    <string name="error_unsupported_format">Неподдерживаемый формат</string>
+    <string name="error_invalid_json">Некорректный JSON</string>
+    <string name="error_profile_fetch_failed">Ошибка загрузки профиля</string>
+    <string name="error_profile_fetch_http">Ошибка загрузки профиля: HTTP %1$d</string>
+    <string name="error_invalid_url">Некорректная ссылка</string>
 
     <!-- Failed Operations -->
     <string name="failed_save_profile">Failed to save profile: %s</string>

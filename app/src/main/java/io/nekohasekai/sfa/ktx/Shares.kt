@@ -6,6 +6,7 @@ import androidx.core.content.FileProvider
 import libbox.ProfileContent
 import io.nekohasekai.sfa.database.Profile
 import io.nekohasekai.sfa.database.TypedProfile
+import io.nekohasekai.sfa.utils.ProfileConfigCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -23,7 +24,8 @@ suspend fun Context.shareProfile(profile: Profile) {
             content.type = libbox.Libbox.ProfileTypeRemote
         }
     }
-    content.config = File(profile.typed.path).readText()
+    val config = ProfileConfigCache.readConfig(this, profile) ?: ""
+    content.config = config
     content.remotePath = profile.typed.remoteURL
     content.autoUpdate = profile.typed.autoUpdate
     content.autoUpdateInterval = profile.typed.autoUpdateInterval
@@ -48,7 +50,8 @@ suspend fun Context.shareProfile(profile: Profile) {
 suspend fun Context.shareProfileAsJson(profile: Profile) {
     val configDirectory = File(cacheDir, "share").also { it.mkdirs() }
     val jsonFile = File(configDirectory, "${profile.name}.json")
-    jsonFile.writeText(File(profile.typed.path).readText())
+    val config = ProfileConfigCache.readConfig(this, profile) ?: ""
+    jsonFile.writeText(config)
     val uri = FileProvider.getUriForFile(this, "$packageName.cache", jsonFile)
     withContext(Dispatchers.Main) {
         startActivity(

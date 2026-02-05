@@ -698,6 +698,13 @@ class MainActivity :
                         errorMessage = event.message
                         showErrorDialog = true
                     }
+                    is UiEvent.InfoMessage -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = event.message,
+                            duration = androidx.compose.material3.SnackbarDuration.Short,
+                        )
+                    }
 
                     is UiEvent.OpenUrl -> {
                         this@MainActivity.launchCustomTab(event.url)

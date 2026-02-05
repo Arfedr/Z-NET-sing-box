@@ -1,59 +1,50 @@
 package io.nekohasekai.sfa.bg
 
 import android.content.Context
-import android.util.Log
-import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.PeriodicWorkRequest
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.Constraints
+import androidx.work.NetworkType
 import libbox.Libbox
 import io.nekohasekai.sfa.Application
 import io.nekohasekai.sfa.database.ProfileManager
 import io.nekohasekai.sfa.database.Settings
 import io.nekohasekai.sfa.database.TypedProfile
-import io.nekohasekai.sfa.utils.HTTPClient
-import java.io.File
-import java.util.Date
 import java.util.concurrent.TimeUnit
+import io.nekohasekai.sfa.utils.RemoteProfileUpdater
 
 class UpdateProfileWork {
     companion object {
         private const val WORK_NAME = "UpdateProfile"
-        private const val TAG = "UpdateProfileWork"
+        private const val DEFAULT_INTERVAL_HOURS = 12L
 
         suspend fun reconfigureUpdater() {
             runCatching {
                 reconfigureUpdater0()
-            }.onFailure {
-                Log.e(TAG, "reconfigureUpdater", it)
             }
         }
 
         private suspend fun reconfigureUpdater0() {
             val remoteProfiles =
                 ProfileManager.list()
-                    .filter { it.typed.type == TypedProfile.Type.Remote && it.typed.autoUpdate }
+                    .filter { it.typed.sourceType == TypedProfile.SourceType.REMOTE_URL || it.typed.type == TypedProfile.Type.Remote }
             if (remoteProfiles.isEmpty()) {
                 WorkManager.getInstance(Application.application).cancelUniqueWork(WORK_NAME)
                 return
             }
 
-            var minDelay =
-                remoteProfiles.minByOrNull { it.typed.autoUpdateInterval }!!.typed.autoUpdateInterval.toLong()
-            val nowSeconds = System.currentTimeMillis() / 1000L
-            val minInitDelay =
-                remoteProfiles.minOf { (it.typed.autoUpdateInterval * 60) - (nowSeconds - (it.typed.lastUpdated.time / 1000L)) }
-            if (minDelay < 15) minDelay = 15
             WorkManager.getInstance(Application.application).enqueueUniquePeriodicWork(
                 WORK_NAME,
                 ExistingPeriodicWorkPolicy.UPDATE,
-                PeriodicWorkRequest.Builder(UpdateTask::class.java, minDelay, TimeUnit.MINUTES)
-                    .apply {
-                        if (minInitDelay > 0) setInitialDelay(minInitDelay, TimeUnit.SECONDS)
-                        setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.MINUTES)
-                    }
+                PeriodicWorkRequestBuilder<UpdateTask>(DEFAULT_INTERVAL_HOURS, TimeUnit.HOURS)
+                    .setConstraints(
+                        Constraints.Builder()
+                            .setRequiredNetworkType(NetworkType.CONNECTED)
+                            .build(),
+                    )
                     .build(),
             )
         }
@@ -64,30 +55,24 @@ class UpdateProfileWork {
             var selectedProfileUpdated = false
             val remoteProfiles =
                 ProfileManager.list()
-                    .filter { it.typed.type == TypedProfile.Type.Remote && it.typed.autoUpdate }
+                    .filter { it.typed.sourceType == TypedProfile.SourceType.REMOTE_URL || it.typed.type == TypedProfile.Type.Remote }
             if (remoteProfiles.isEmpty()) return Result.success()
             var success = true
             val selectedProfile = Settings.selectedProfile
             for (profile in remoteProfiles) {
-                val lastSeconds =
-                    (System.currentTimeMillis() - profile.typed.lastUpdated.time) / 1000L
-                if (lastSeconds < profile.typed.autoUpdateInterval * 60) {
-                    continue
-                }
                 try {
-                    val content = HTTPClient().use { it.getString(profile.typed.remoteURL) }
-                    Libbox.checkConfig(content)
-                    val file = File(profile.typed.path)
-                    if (file.readText() != content) {
-                        File(profile.typed.path).writeText(content)
-                        if (profile.id == selectedProfile) {
-                            selectedProfileUpdated = true
+                    when (RemoteProfileUpdater.update(applicationContext, profile)) {
+                        is RemoteProfileUpdater.UpdateResult.Updated -> {
+                            if (profile.id == selectedProfile) {
+                                selectedProfileUpdated = true
+                            }
+                        }
+                        is RemoteProfileUpdater.UpdateResult.NotModified -> {}
+                        is RemoteProfileUpdater.UpdateResult.Error -> {
+                            success = false
                         }
                     }
-                    profile.typed.lastUpdated = Date()
-                    ProfileManager.update(profile)
                 } catch (e: Exception) {
-                    Log.e(TAG, "update profile ${profile.name}", e)
                     success = false
                 }
             }

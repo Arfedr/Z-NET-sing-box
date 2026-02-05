@@ -11,6 +11,8 @@ import io.nekohasekai.sfa.database.Profile
 import io.nekohasekai.sfa.database.ProfileManager
 import io.nekohasekai.sfa.database.TypedProfile
 import io.nekohasekai.sfa.utils.HTTPClient
+import io.nekohasekai.sfa.utils.ProfileConfigCache
+import io.nekohasekai.sfa.utils.RemoteProfileUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -227,6 +229,11 @@ class NewProfileViewModel(application: Application) : AndroidViewModel(applicati
         val typedProfile =
             TypedProfile().apply {
                 type = TypedProfile.Type.Local
+                sourceType = if (state.profileSource == ProfileSource.CreateNew) {
+                    TypedProfile.SourceType.INLINE_JSON
+                } else {
+                    TypedProfile.SourceType.FILE
+                }
             }
 
         val profile =
@@ -284,9 +291,11 @@ class NewProfileViewModel(application: Application) : AndroidViewModel(applicati
             TypedProfile().apply {
                 type = TypedProfile.Type.Remote
                 remoteURL = state.remoteUrl
+                sourceType = TypedProfile.SourceType.REMOTE_URL
+                sourceUrl = state.remoteUrl
                 autoUpdate = state.autoUpdate
                 autoUpdateInterval = state.autoUpdateInterval
-                lastUpdated = Date()
+                lastUpdated = Date(0)
             }
 
         val profile =
@@ -294,24 +303,21 @@ class NewProfileViewModel(application: Application) : AndroidViewModel(applicati
                 userOrder = ProfileManager.nextOrder()
             }
 
-        val fileID = ProfileManager.nextFileID()
-        val configDirectory = File(context.filesDir, "configs").also { it.mkdirs() }
-        val configFile = File(configDirectory, "$fileID.json")
-        typedProfile.path = configFile.path
-
-        // Fetch initial config - this MUST succeed for remote profiles
-        val content = HTTPClient().use { it.getString(state.remoteUrl) }
-        Libbox.checkConfig(content)
-        val configContent = content
-
-        configFile.writeText(configContent)
-
         // Create profile in database and select it
         ProfileManager.create(profile, andSelect = true)
 
-        // Reconfigure updater if auto-update is enabled
-        if (state.autoUpdate) {
-            UpdateProfileWork.reconfigureUpdater()
+        val pathChanged = ProfileConfigCache.ensureConfigPath(context, profile)
+        if (pathChanged) {
+            ProfileManager.update(profile)
+        }
+
+        UpdateProfileWork.reconfigureUpdater()
+
+        when (val result = RemoteProfileUpdater.update(context, profile)) {
+            is RemoteProfileUpdater.UpdateResult.Error -> throw Exception(result.message)
+            is RemoteProfileUpdater.UpdateResult.Updated,
+            is RemoteProfileUpdater.UpdateResult.NotModified,
+            -> {}
         }
 
         return profile

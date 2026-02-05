@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asSharedFlow
  */
 sealed class UiEvent {
     data class ErrorMessage(val message: String) : UiEvent()
+    data class InfoMessage(val message: String) : UiEvent()
 
     data class OpenUrl(val url: String) : UiEvent()
 

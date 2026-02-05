@@ -6,14 +6,14 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import libbox.Libbox
 import io.nekohasekai.sfa.R
 import io.nekohasekai.sfa.bg.UpdateProfileWork
 import io.nekohasekai.sfa.database.Profile
 import io.nekohasekai.sfa.database.ProfileManager
 import io.nekohasekai.sfa.database.Settings
 import io.nekohasekai.sfa.database.TypedProfile
-import io.nekohasekai.sfa.utils.HTTPClient
+import io.nekohasekai.sfa.utils.ProfileConfigCache
+import io.nekohasekai.sfa.utils.RemoteProfileUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -75,6 +74,8 @@ class EditProfileViewModel(application: Application) : AndroidViewModel(applicat
                 }
 
                 val typedProfile = profile.typed
+                val resolvedRemoteUrl =
+                    typedProfile.sourceUrl?.takeIf { it.isNotBlank() } ?: typedProfile.remoteURL
                 _uiState.update {
                     it.copy(
                         profile = profile,
@@ -83,8 +84,8 @@ class EditProfileViewModel(application: Application) : AndroidViewModel(applicat
                         icon = profile.icon,
                         originalIcon = profile.icon,
                         profileType = typedProfile.type,
-                        remoteUrl = typedProfile.remoteURL,
-                        originalRemoteUrl = typedProfile.remoteURL,
+                        remoteUrl = resolvedRemoteUrl,
+                        originalRemoteUrl = resolvedRemoteUrl,
                         autoUpdate = typedProfile.autoUpdate,
                         originalAutoUpdate = typedProfile.autoUpdate,
                         autoUpdateInterval = typedProfile.autoUpdateInterval,
@@ -204,18 +205,29 @@ class EditProfileViewModel(application: Application) : AndroidViewModel(applicat
                 // Update profile object
                 profile.name = state.name
                 profile.icon = state.icon
+                val remoteUrlChanged = state.remoteUrl != state.originalRemoteUrl
                 profile.typed.remoteURL = state.remoteUrl
+                profile.typed.sourceUrl = state.remoteUrl
+                profile.typed.sourceType = if (state.profileType == TypedProfile.Type.Remote) {
+                    TypedProfile.SourceType.REMOTE_URL
+                } else {
+                    profile.typed.sourceType
+                }
+                if (remoteUrlChanged) {
+                    profile.typed.configCache = null
+                    profile.typed.etag = null
+                    profile.typed.lastModified = null
+                    profile.typed.lastFetchedAt = null
+                    profile.typed.lastUpdated = Date(0)
+                }
 
-                // Handle auto-update changes
-                val autoUpdateChanged = state.autoUpdate != state.originalAutoUpdate
                 profile.typed.autoUpdate = state.autoUpdate
                 profile.typed.autoUpdateInterval = state.autoUpdateInterval
 
                 // Save to database
                 ProfileManager.update(profile)
 
-                // Reconfigure updater if auto-update was enabled
-                if (autoUpdateChanged && state.autoUpdate) {
+                if (state.profileType == TypedProfile.Type.Remote) {
                     UpdateProfileWork.reconfigureUpdater()
                 }
 
@@ -246,46 +258,52 @@ class EditProfileViewModel(application: Application) : AndroidViewModel(applicat
         val state = _uiState.value
         val profile = state.profile ?: return
 
-        if (profile.typed.type != TypedProfile.Type.Remote) return
+        if (profile.typed.type != TypedProfile.Type.Remote &&
+            profile.typed.sourceType != TypedProfile.SourceType.REMOTE_URL
+        ) {
+            return
+        }
 
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isUpdating = true) }
 
             try {
                 var selectedProfileUpdated = false
-
-                // Fetch remote config
-                val content = HTTPClient().use { it.getString(profile.typed.remoteURL) }
-                Libbox.checkConfig(content)
-
-                // Check if content changed
-                val file = File(profile.typed.path)
-                if (!file.exists() || file.readText() != content) {
-                    file.writeText(content)
-                    if (profile.id == Settings.selectedProfile) {
-                        selectedProfileUpdated = true
+                when (val result = RemoteProfileUpdater.update(getApplication(), profile)) {
+                    is RemoteProfileUpdater.UpdateResult.Updated -> {
+                        if (profile.id == Settings.selectedProfile) {
+                            selectedProfileUpdated = true
+                        }
+                        _uiState.update {
+                            it.copy(
+                                lastUpdated = profile.typed.lastUpdated,
+                                isUpdating = false,
+                                showUpdateSuccess = true,
+                            )
+                        }
+                    }
+                    is RemoteProfileUpdater.UpdateResult.NotModified -> {
+                        _uiState.update {
+                            it.copy(
+                                isUpdating = false,
+                                showUpdateSuccess = true,
+                            )
+                        }
+                    }
+                    is RemoteProfileUpdater.UpdateResult.Error -> {
+                        _uiState.update {
+                            it.copy(
+                                isUpdating = false,
+                                errorMessage = result.message,
+                            )
+                        }
                     }
                 }
 
-                // Update last updated time
-                profile.typed.lastUpdated = Date()
-                ProfileManager.update(profile)
-
-                // Update UI state with success indicator
-                _uiState.update {
-                    it.copy(
-                        lastUpdated = profile.typed.lastUpdated,
-                        isUpdating = false,
-                        showUpdateSuccess = true,
-                    )
-                }
-
-                // Reload service if needed
                 if (selectedProfileUpdated) {
                     try {
-                        Libbox.newStandaloneCommandClient().serviceReload()
-                    } catch (e: Exception) {
-                        // Service reload errors are not critical
+                        libbox.Libbox.newStandaloneCommandClient().serviceReload()
+                    } catch (_: Exception) {
                     }
                 }
             } catch (e: Exception) {
@@ -313,13 +331,12 @@ class EditProfileViewModel(application: Application) : AndroidViewModel(applicat
 
         return try {
             // Read the configuration file
-            val configFile = File(profile.typed.path)
-            if (!configFile.exists()) {
+            val content = ProfileConfigCache.readConfig(context, profile)
+            if (content.isNullOrBlank()) {
                 Toast.makeText(context, "Configuration file not found", Toast.LENGTH_SHORT).show()
                 return null
             }
 
-            val content = configFile.readText()
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val fileName = "${profile.name.replace(" ", "_")}_$timestamp.json"
 
