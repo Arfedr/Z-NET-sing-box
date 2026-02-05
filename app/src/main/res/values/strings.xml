@@ -349,6 +349,7 @@
     <string name="no_file_manager">No file manager found</string>
     <string name="error_unsupported_format">Неподдерживаемый формат</string>
     <string name="error_invalid_json">Некорректный JSON</string>
+    <string name="error_subscription_import_failed">Ошибка импорта подписки</string>
     <string name="error_profile_fetch_failed">Ошибка загрузки профиля</string>
     <string name="error_profile_fetch_http">Ошибка загрузки профиля: HTTP %1$d</string>
     <string name="error_invalid_url">Некорректная ссылка</string>

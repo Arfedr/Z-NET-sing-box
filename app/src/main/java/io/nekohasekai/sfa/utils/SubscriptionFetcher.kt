@@ -1,6 +1,7 @@
 package io.nekohasekai.sfa.utils
 
 import android.util.Base64
+import libbox.Libbox
 import io.nekohasekai.sfa.Application
 import io.nekohasekai.sfa.R
 import kotlinx.coroutines.Dispatchers
@@ -89,12 +90,21 @@ class SubscriptionFetcher {
             return validateJson(trimmed)
         }
 
-        val decoded = decodeBase64(trimmed) ?: return Result.Error(
-            context.getString(R.string.error_unsupported_format),
-        )
+        val decoded = decodeBase64(trimmed)
+        if (decoded == null) {
+            return if (hasSubscriptionLinks(trimmed)) {
+                parseSubscriptionList(trimmed)
+            } else {
+                Result.Error(context.getString(R.string.error_unsupported_format))
+            }
+        }
         val decodedTrimmed = decoded.trim().trimStart('\uFEFF')
         if (!decodedTrimmed.startsWith("{")) {
-            return Result.Error(context.getString(R.string.error_unsupported_format))
+            return if (hasSubscriptionLinks(trimmed)) {
+                parseSubscriptionList(trimmed)
+            } else {
+                Result.Error(context.getString(R.string.error_unsupported_format))
+            }
         }
         return validateJson(decodedTrimmed)
     }
@@ -127,6 +137,37 @@ class SubscriptionFetcher {
             Result.Success(json, null, null)
         } catch (_: Exception) {
             Result.Error(context.getString(R.string.error_invalid_json))
+        }
+    }
+
+    private fun hasSubscriptionLinks(text: String): Boolean {
+        return text.lineSequence()
+            .map { it.trim().lowercase() }
+            .any {
+                it.startsWith("vless://") ||
+                    it.startsWith("vmess://") ||
+                    it.startsWith("ss://") ||
+                    it.startsWith("trojan://")
+            }
+    }
+
+    private fun parseSubscriptionList(text: String): Result {
+        val context = Application.application
+        return try {
+            val content = Libbox.decodeProfileContent(text.toByteArray())
+            val config = content.config
+            if (config.isNullOrBlank()) {
+                Result.Error(context.getString(R.string.error_subscription_import_failed))
+            } else {
+                when (val validated = validateJson(config)) {
+                    is Result.Success -> validated
+                    is Result.Error ->
+                        Result.Error(context.getString(R.string.error_subscription_import_failed))
+                    else -> Result.Error(context.getString(R.string.error_subscription_import_failed))
+                }
+            }
+        } catch (_: Exception) {
+            Result.Error(context.getString(R.string.error_subscription_import_failed))
         }
     }
 }
